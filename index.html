@@ -1608,6 +1608,8 @@ function parseSyncText(txt) {
   txt = String(txt || '').trim();
   const i = txt.indexOf('#sync=');
   if (i >= 0) { const o = JSON.parse(b64dec(txt.slice(i + 6).split(/\s/)[0])); return { url: o.u, token: o.k }; }
+  const m = txt.match(/https?:\/\/\S+?\/exec(?=$|[?#\s])/);
+  if (m) return { url: m[0], token: null };
   return null;
 }
 /* Подключение. how: 'auto' (спросит при конфликте), 'server' (взять с сервера) */
@@ -1636,9 +1638,9 @@ function pickMe() {
 }
 function disconnectSync() { ask('Отключить синхронизацию на этом телефоне? Записи останутся здесь, но перестанут обмениваться с Таблицей.', 'Отключить', () => { SY = null; syncStore(); syncUI(); render(); toast('Синхронизация отключена'); }); }
 function syncCard() {
-  if (!SY) return '<div class="card" style="background:var(--bg)" id="syncCard"><h2>Синхронизация</h2><div class="small" style="margin-bottom:8px">Общие данные семьи в Google Таблице: записи появляются на всех телефонах. Вставьте ссылку для подключения или адрес и ключ.</div>' +
-    '<label class="f"><span>Ссылка для подключения</span><input class="inp" id="syLink" placeholder="…#sync=…"></label>' +
-    '<details><summary class="small" style="cursor:pointer;margin-bottom:8px">Ввести адрес и ключ вручную</summary><label class="f"><span>Адрес веб-приложения (/exec)</span><input class="inp" id="syUrl" placeholder="https:…/exec" autocomplete="off"></label><label class="f"><span>Ключ доступа</span><input class="inp" id="syKey" autocomplete="off"></label></details>' +
+  if (!SY) return '<div class="card" style="background:var(--bg)" id="syncCard"><h2>Синхронизация</h2><div class="small" style="margin-bottom:8px">Общие данные семьи в Google Таблице: записи появляются на всех телефонах. Первый телефон: вставьте адрес /exec, затем ключ. Второй телефон: вставьте ссылку, которую покажет первый.</div>' +
+    '<label class="f"><span>Ссылка с другого телефона или адрес /exec</span><input class="inp" id="syLink" placeholder="…#sync=… или https://script.google.com/…/exec" autocomplete="off"></label>' +
+    '<details id="syDet"><summary class="small" style="cursor:pointer;margin-bottom:8px">Ввести адрес и ключ вручную</summary><label class="f"><span>Адрес веб-приложения (/exec)</span><input class="inp" id="syUrl" placeholder="https:…/exec" autocomplete="off"></label><label class="f"><span>Ключ доступа</span><input class="inp" id="syKey" autocomplete="off"></label></details>' +
     '<div class="btns"><button class="btn" id="syConnect" onclick="syncConnectClick()">Подключить</button></div></div>';
   const when = SY.at ? new Date(SY.at).toLocaleString(ctxLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ещё не было';
   return '<div class="card" style="background:var(--bg)" id="syncCard"><h2>Синхронизация <span class="tag ' + (SY.err ? 'bad' : 'ok') + '" style="text-transform:none;letter-spacing:0">' + (SY.err ? 'ошибка' : 'включена') + '</span></h2>' +
@@ -1650,7 +1652,12 @@ function ctxLocale() { try { return navigator.language || 'ru-RU'; } catch (e) {
 async function syncConnectClick() {
   let url = $('#syUrl') ? $('#syUrl').value : '', key = $('#syKey') ? $('#syKey').value : '';
   const l = $('#syLink').value.trim();
-  if (l) { try { const p = parseSyncText(l); if (!p) throw 0; url = p.url; key = p.token; } catch (e) { toast('Ссылка не распознана — скопируйте её целиком'); return; } }
+  if (l) {
+    let p; try { p = parseSyncText(l); } catch (e) { p = null; }
+    if (!p) { toast('Не распознано: вставьте ссылку с другого телефона или адрес, который оканчивается на /exec'); return; }
+    url = p.url; if (p.token) key = p.token;
+    if (!p.token) { $('#syUrl').value = p.url; $('#syLink').value = ''; $('#syDet').open = true; if (!key.trim()) { $('#syKey').focus(); toast('Адрес принят. Теперь вставьте ключ доступа и нажмите «Подключить»'); return; } }
+  }
   const b = $('#syConnect'); if (b) { b.disabled = true; b.textContent = 'Подключаю…'; }
   await connectSync(url, key);
   if ($('#syConnect')) { $('#syConnect').disabled = false; $('#syConnect').textContent = 'Подключить'; }
