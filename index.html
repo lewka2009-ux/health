@@ -300,6 +300,8 @@ function fix() {
   for (const k of Object.keys(b)) if (S[k] == null) S[k] = b[k];
   S.members.forEach(m => { m.goals = Object.assign({}, GOALS0, m.goals || {}); if (!m.activity) m.activity = 'mid'; if (!m.goal) m.goal = 'keep'; m.plan = Object.assign({}, PLAN0, m.plan || {}); if (!m.train) m.train = []; if (!m.rules) m.rules = []; if (m.rulesText == null) m.rulesText = ''; });
   if (S.v < 2) { S.members.forEach(m => { if (+m.goals.kcal === 2000) m.goals.kcal = ''; }); S.v = 2; }
+  if (S.me && !S.members.find(m => m.id === S.me)) S.me = null;
+  if (locked()) S.cur = S.me;
   if (!S.members.find(m => m.id === S.cur)) S.cur = S.members[0] && S.members[0].id;
 }
 function save(silent) { if (typeof scheduleSync === 'function') scheduleSync(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Не хватает места в памяти браузера: удалите фото или сделайте экспорт'); } if (!silent) render(); }
@@ -607,11 +609,11 @@ const ptsOf = arr => arr.map(x => { const d = parseD(x.date); const t = (x.time 
 /* ===== Каркас ===== */
 const TABS = [['today', '🏠', 'Сегодня'], ['food', '🥗', 'Питание'], ['meds', '💊', 'Лекарства'], ['metrics', '📈', 'Показатели'], ['card', '🩺', 'Медкарта']];
 function go(t) { TAB = t; render(); window.scrollTo(0, 0); }
-function setCur(id) { S.cur = id; save(); }
+function setCur(id) { if (locked() && id !== S.me) return; S.cur = id; save(); }
 function render() {
   $('#btnReport').classList.toggle('on', TAB === 'report'); syncUI();
   $('#nav').innerHTML = TABS.map(t => '<button class="' + (TAB === t[0] ? 'on' : '') + '" data-tab="' + t[0] + '" onclick="go(\'' + t[0] + '\')"><span>' + t[1] + '</span>' + t[2] + '</button>').join('');
-  $('#people').innerHTML = S.members.map(m => '<button class="chip ' + (m.id === S.cur ? 'on' : '') + '" onclick="setCur(\'' + m.id + '\')">' + esc(m.emoji || '🙂') + ' ' + esc(m.name) + '</button>').join('') + '<button class="chip" onclick="editMember()">＋</button>';
+  $('#people').innerHTML = visibleMembers().map(m => '<button class="chip ' + (m.id === S.cur ? 'on' : '') + '" onclick="setCur(\'' + m.id + '\')">' + esc(m.emoji || '🙂') + ' ' + esc(m.name) + '</button>').join('') + (locked() ? '' : '<button class="chip" onclick="editMember()">＋</button>');
   $('#title').textContent = ({ today: 'Сегодня', meds: 'Лекарства', metrics: 'Показатели', card: 'Медкарта', food: 'Питание и спорт', report: 'Отчёт' })[TAB];
   $('#main').innerHTML = ({ today: vToday, meds: vMeds, metrics: vMetrics, card: vCard, food: vFood, report: vReport })[TAB]();
 }
@@ -622,6 +624,7 @@ function vToday() {
   if (S.demo) h += '<div class="demo"><span>👀 Сейчас показан <b>пример</b> данных. Есть ссылка с личным набором — вставьте её в ⚙️ → «Данные».</span><button class="btn sm" onclick="clearDemo()">Начать с нуля</button></div>';
   h += '<div class="small mute" style="margin:-4px 0 10px">' + (d0 => d0[0].toUpperCase() + d0.slice(1))(fdw(t)) + '</div>';
   if (!S.demo && !targets(m).known) h += '<div class="alert info" style="cursor:pointer" onclick="editMember(\'' + m.id + '\')" id="profileHint"><span class="ai">👤</span><span>Заполните рост, дату рождения и внесите вес — тогда посчитаются нормы КБЖУ и воды. <b>Открыть профиль</b></span></div>';
+  { const mm = S.meds.filter(x => x.member === m.id), ended = mm.filter(x => x.end && x.end < t && daysBetween(x.end, t) <= 60); if (!S.demo && ended.length && !mm.some(x => medOn(x, t))) h += '<div class="alert info" style="cursor:pointer" id="courseHint" onclick="go(\'meds\');openCourse()"><span class="ai">💊</span><span>Курс добавок закончился ' + fd(ended.map(x => x.end).sort().pop()) + '. Если ещё принимаете — <b>обновите курс</b>.</span></div>'; }
   if ((m.train || []).includes(wd(t)) && !S.workouts.some(x => x.member === m.id && x.date === t)) h += '<div class="alert info" style="cursor:pointer" onclick="addWorkout(today())"><span class="ai">🏋️</span><span>Сегодня день тренировки по плану. После неё — отметить.</span></div>';
   alerts(m.id).forEach(a => { h += '<div class="alert ' + a.c + '" onclick="' + a.act + '" style="cursor:pointer"><span class="ai">' + a.ic + '</span><span>' + a.t + '</span></div>'; });
   const sl = slots(m.id, t);
@@ -677,7 +680,7 @@ function setWater(d, n) { S.water[S.cur + '|' + d] = Math.max(0, n); save(); }
 function vMeds() {
   const m = me(), t = today();
   const act = mine(S.meds).filter(x => x.active !== false && (!x.end || x.end >= t)), old = mine(S.meds).filter(x => !(x.active !== false && (!x.end || x.end >= t)));
-  let h = '<div class="card"><h2>Текущие курсы <a onclick="editMed()">＋ Добавить</a></h2>';
+  let h = courseCard(m) + '<div class="card"><h2>Текущие курсы <a onclick="editMed()">＋ Добавить</a></h2>';
   if (!act.length) h += '<div class="empty">Нет активных курсов у ' + esc(m.name) + '.</div>';
   act.forEach(x => {
     const dl = daysLeft(x), ad = adherence(x, 7), tli = S.intakes.filter(z => z.med === x.id && z.status === 'taken' && z.ts && daysBetween(z.date, t) < 7), tl = tli.length ? Math.round(tli.filter(onTime).length / tli.length * 100) : null;
@@ -985,14 +988,14 @@ function ctxText(m, d) {
     (m.rulesText ? '\nРекомендации нутрициолога для этого человека:\n' + m.rulesText : '') + (d === today() ? '\nСегодня уже: ' + (S.meals.filter(x => x.member === m.id && x.date === d).map(x => (x.time || '') + ' ' + x.name).join('; ') || 'ничего') + '.' : '');
 }
 const FOOD_PROMPT = 'Ты нутрициолог. Оцени еду на фото и/или по описанию. Верни ТОЛЬКО JSON такого вида: ' +
-  '{"name":"короткое название по-русски","grams":350,"kcal":520,"p":24,"f":14,"c":70,"harm":"","tags":["veg","fish"],"confidence":"mid","advice":"1–2 коротких предложения"}. ' +
+  '{"name":"короткое название по-русски","desc":"из чего блюдо и сколько примерно каждого, 1 предложение","grams":350,"kcal":520,"p":24,"f":14,"c":70,"harm":"","tags":["veg","fish"],"confidence":"mid","advice":"1–2 коротких предложения"}. ' +
   'tags — что есть в блюде, только из списка: ' + Object.keys(TAGS).map(k => k + ' (' + TAGS[k].replace(/^\S+\s/, '') + ')').join(', ') + '. ' +
   'p, f, c — белки, жиры, углеводы в граммах на всю порцию. harm — пустая строка или одно из: fastfood, sweet, fried, soda, processed. confidence — high, mid или low. ' +
   'advice — как это вписывается в норму дня и что лучше съесть в следующий раз. Учитывай тайскую кухню, масло, сахар и соусы. Если еды на фото нет, верни {"name":"","kcal":0}. Если у человека есть рекомендации нутрициолога — оценивай блюдо по ним и в advice прямо скажи, что им не соответствует (например, кожица курицы, жареная корочка, сыр, сладкий фрукт).';
 async function aiFood(m, d, desc, file) {
   const r = await aiJson(FOOD_PROMPT + '\n\n' + ctxText(m, d) + (desc ? '\nОписание от пользователя: ' + desc : ''), file);
   if (!r || !r.name || !(+r.kcal > 0)) throw { code: 'no_food' };
-  return { name: String(r.name), kcal: Math.round(+r.kcal), p: Math.round(+r.p || 0), f: Math.round(+r.f || 0), c: Math.round(+r.c || 0), harm: HARM[r.harm] ? r.harm : '', tags: Array.isArray(r.tags) ? r.tags.filter(t => TAGS[t]) : [], advice: String(r.advice || ''), grams: Math.round(+r.grams || 0), conf: String(r.confidence || '') };
+  return { name: String(r.name), kcal: Math.round(+r.kcal), p: Math.round(+r.p || 0), f: Math.round(+r.f || 0), c: Math.round(+r.c || 0), desc: String(r.desc || '').slice(0, 300), harm: HARM[r.harm] ? r.harm : '', tags: Array.isArray(r.tags) ? r.tags.filter(t => TAGS[t]) : [], advice: String(r.advice || ''), grams: Math.round(+r.grams || 0), conf: String(r.confidence || '') };
 }
 function photoMeal(d) {
   d = d || today();
@@ -1035,7 +1038,7 @@ function rulesCard(m, d) {
 function openRulesText() { const m = me(); openSheet('<h3>Памятка нутрициолога<button class="x" onclick="closeSheet()">✕</button></h3><div style="white-space:pre-wrap;font-size:14px">' + esc(m.rulesText) + '</div>'); }
 function nutriText(m, d) {
   const L = ['Отчёт за ' + fdw(d)], ms = S.meals.filter(x => x.member === m.id && x.date === d).sort((a, b) => (a.time || '99') < (b.time || '99') ? -1 : 1), t = dayTotals(m.id, d);
-  ms.forEach(x => L.push((MEAL[x.kind] || MEAL.snack).n + (x.time ? ' ' + x.time : '') + ': ' + x.name + ' (≈' + x.kcal + ' ккал, Б ' + (x.p || 0) + ' / Ж ' + (x.f || 0) + ' / У ' + (x.c || 0) + ')'));
+  ms.forEach(x => L.push((MEAL[x.kind] || MEAL.snack).n + (x.time ? ' ' + x.time : '') + ': ' + x.name + (x.desc ? ' — ' + x.desc : '') + ' (≈' + x.kcal + ' ккал, Б ' + (x.p || 0) + ' / Ж ' + (x.f || 0) + ' / У ' + (x.c || 0) + ')'));
   if (!ms.length) L.push('Еда не записана.');
   S.drinks.filter(x => x.member === m.id && x.date === d).forEach(x => L.push('Алкоголь: ' + DRINK[x.kind].n + ' ' + x.ml + ' мл × ' + x.count));
   L.push('Итого ≈ ' + t.kcal + ' ккал, Б ' + t.p + ' / Ж ' + t.f + ' / У ' + t.c + '.');
@@ -1072,7 +1075,7 @@ function vFood() {
   Object.keys(MEAL).forEach(k => {
     const it = meals.filter(x => x.kind === k); if (!it.length) return;
     h += '<div class="small mute" style="margin:8px 0 0;font-weight:600">' + MEAL[k].ic + ' ' + MEAL[k].n + ' · ' + it.reduce((a, x) => a + (+x.kcal || 0), 0) + ' ккал</div>';
-    it.forEach(x => { h += '<div class="row first meal tap" data-meal="' + x.id + '" onclick="addMeal(\'' + d + '\',\'' + x.id + '\')">' + (x.photo ? '<img src="' + x.photo + '" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none">' : '') + '<div class="mid"><div>' + (x.time ? '<span class="mute small">' + x.time + '</span> ' : '') + esc(x.name) + '</div><div class="small mute">' + ((x.tags || []).length ? x.tags.map(t => (TAGS[t] || '').split(' ')[0]).join('') + ' · ' : '') + 'Б ' + fmt(x.p || 0, 0) + ' · Ж ' + fmt(x.f || 0, 0) + ' · У ' + fmt(x.c || 0, 0) + (x.harm ? ' <span class="tag warn">' + HARM[x.harm] + '</span>' : '') + '</div></div><div class="end">' + fmt(x.kcal, 0) + '</div><button class="x" aria-label="Удалить" onclick="event.stopPropagation();delItem(\'meals\',\'' + x.id + '\')">✕</button></div>'; });
+    it.forEach(x => { h += '<div class="row first meal tap" data-meal="' + x.id + '" onclick="addMeal(\'' + d + '\',\'' + x.id + '\')">' + (x.photo ? '<img src="' + x.photo + '" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none">' : '') + '<div class="mid"><div>' + (x.time ? '<span class="mute small">' + x.time + '</span> ' : '') + esc(x.name) + '</div>' + (x.desc ? '<div class="small mute" style="white-space:normal">' + esc(x.desc) + '</div>' : '') + '<div class="small mute">' + ((x.tags || []).length ? x.tags.map(t => (TAGS[t] || '').split(' ')[0]).join('') + ' · ' : '') + 'Б ' + fmt(x.p || 0, 0) + ' · Ж ' + fmt(x.f || 0, 0) + ' · У ' + fmt(x.c || 0, 0) + (x.harm ? ' <span class="tag warn">' + HARM[x.harm] + '</span>' : '') + '</div></div><div class="end">' + fmt(x.kcal, 0) + '</div><button class="x" aria-label="Удалить" onclick="event.stopPropagation();delItem(\'meals\',\'' + x.id + '\')">✕</button></div>'; });
   });
   if (!meals.length) h += '<div class="empty">Ничего не записано</div>';
   h += '</div>' + rulesCard(m, d) + habitsCard(m, d) + waterCard(m, d);
@@ -1092,7 +1095,7 @@ function addMeal(d, id, pre) {
   const freq = {}; mine(S.meals).forEach(z => { const k = z.name.toLowerCase(); if (!freq[k]) freq[k] = { z, c: 0 }; freq[k].c++; freq[k].z = z; });
   const top = Object.values(freq).sort((a, b) => b.c - a.c).slice(0, 8).map(o => o.z);
   const hr = new Date().getHours(), kind0 = x ? x.kind : hr < 11 ? 'breakfast' : hr < 16 ? 'lunch' : hr < 21 ? 'dinner' : 'snack';
-  const v = Object.assign({ name: '', kcal: '', p: '', f: '', c: '', harm: '', photo: '' }, x || {}, pre || {});
+  const v = Object.assign({ name: '', desc: '', kcal: '', p: '', f: '', c: '', harm: '', photo: '' }, x || {}, pre || {});
   let h = '<h3>' + (x ? 'Изменить' : pre ? 'Проверьте оценку' : 'Еда') + '<button class="x" onclick="closeSheet()">✕</button></h3>' +
     (pre && pre.advice ? '<div class="alert info" id="aiAdvice"><span class="ai">✨</span><span>' + esc(pre.advice) + (pre.grams ? ' <span class="mute">Порция ≈ ' + pre.grams + ' г.</span>' : '') + (pre.conf === 'low' ? ' <span class="warn">Оценка неуверенная — поправьте, если знаете точнее.</span>' : '') + '</span></div>' : '') +
     (v.photo ? '<img src="' + v.photo + '" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;margin-bottom:8px">' : '') +
@@ -1101,6 +1104,7 @@ function addMeal(d, id, pre) {
     '<div class="frow"><label class="f" style="flex:3"><span>Что съели</span><input class="inp" id="fName" value="' + esc(v.name) + '" placeholder="Том ям с рисом, 2 яйца…"></label><label class="f" style="flex:1.3"><span>Время</span><input class="inp" type="time" id="fTime" value="' + esc(v.time || (d === today() ? nowHM() : '')) + '"></label></div>' +
     (AI.any && !x ? '<div class="btns" style="margin:-4px 0 10px"><button type="button" class="btn sec sm" id="fAi">✨ Посчитать КБЖУ по описанию</button></div>' : '') +
     '<div class="frow"><label class="f"><span>Ккал</span><input class="inp" id="fKcal" inputmode="numeric" value="' + esc(v.kcal) + '" placeholder="≈"></label><label class="f"><span>Белки, г</span><input class="inp" id="fP" inputmode="decimal" value="' + esc(v.p) + '"></label><label class="f"><span>Жиры, г</span><input class="inp" id="fF" inputmode="decimal" value="' + esc(v.f) + '"></label><label class="f"><span>Углев., г</span><input class="inp" id="fC" inputmode="decimal" value="' + esc(v.c) + '"></label></div>' +
+    '<label class="f"><span>Описание (состав, порция)</span><textarea class="inp" id="fDesc" rows="2" placeholder="Курица 150 г, рис 100 г, овощи">' + esc(v.desc || '') + '</textarea></label>' +
     '<label class="f"><span>Отметки (для правил нутрициолога)</span><div style="display:flex;flex-wrap:wrap;gap:6px" id="fTags">' + Object.keys(TAGS).map(k => '<button type="button" class="chip' + ((v.tags || []).includes(k) ? ' on' : '') + '" data-t="' + k + '">' + TAGS[k] + '</button>').join('') + '</div></label>' +
     '<label class="f"><span>Вредное?</span><div class="days" id="fHarm"><button type="button" data-h="" class="' + (!v.harm ? 'on' : '') + '">нет</button>' + Object.keys(HARM).map(k => '<button type="button" data-h="' + k + '" class="' + (v.harm === k ? 'on' : '') + '">' + HARM[k].split(',')[0] + '</button>').join('') + '</div></label>' +
     '<button class="btn" id="fSave">' + (x ? 'Сохранить' : 'Добавить') + '</button>';
@@ -1111,7 +1115,7 @@ function addMeal(d, id, pre) {
   $('#fHarm').onclick = e => { const b = e.target.closest('button'); if (b) setHarm(b.dataset.h); };
   const setTags = arr => $('#fTags').querySelectorAll('button').forEach(b => b.classList.toggle('on', (arr || []).includes(b.dataset.t)));
   $('#fTags').onclick = e => { const b = e.target.closest('button'); if (b) b.classList.toggle('on'); };
-  const fill = o => { $('#fName').value = o.name; $('#fKcal').value = o.kcal; $('#fP').value = o.p; $('#fF').value = o.f; $('#fC').value = o.c; setHarm(o.harm || ''); if (o.tags) setTags(o.tags); };
+  const fill = o => { $('#fName').value = o.name; $('#fKcal').value = o.kcal; $('#fP').value = o.p; $('#fF').value = o.f; $('#fC').value = o.c; setHarm(o.harm || ''); if (o.tags) setTags(o.tags); if (o.desc != null && $('#fDesc')) $('#fDesc').value = o.desc; };
   $('#sheet').querySelectorAll('.chip[data-n]').forEach(b => b.onclick = () => fill({ name: b.dataset.n, kcal: b.dataset.k, p: b.dataset.p, f: b.dataset.f, c: b.dataset.c, harm: b.dataset.h, tags: b.dataset.tg ? b.dataset.tg.split(',') : [] }));
   if ($('#fAi')) $('#fAi').onclick = async () => {
     const desc = $('#fName').value.trim(); if (!desc) { $('#fName').classList.add('err'); toast('Опишите, что съели'); return; }
@@ -1126,7 +1130,7 @@ function addMeal(d, id, pre) {
     const p = rd('#fP'), f = rd('#fF'), c = rd('#fC'); let k = rd('#fKcal');
     for (const [sel, val] of [['#fKcal', k], ['#fP', p], ['#fF', f], ['#fC', c]]) if (isNaN(val) || val < 0) { $(sel).classList.add('err'); toast('Здесь нужно число'); return; }
     if (!k && (p || f || c)) k = p * 4 + f * 9 + c * 4;
-    const o = { kind, name, kcal: Math.round(k), p: Math.round(p), f: Math.round(f), c: Math.round(c), harm, time: $('#fTime').value || '', tags: Array.from($('#fTags').querySelectorAll('.on')).map(b => b.dataset.t) };
+    const o = { kind, name, kcal: Math.round(k), p: Math.round(p), f: Math.round(f), c: Math.round(c), harm, time: $('#fTime').value || '', desc: $('#fDesc').value.trim().slice(0, 300), tags: Array.from($('#fTags').querySelectorAll('.on')).map(b => b.dataset.t) };
     if (x) Object.assign(x, o); else S.meals.push(Object.assign({ id: uid(), member: S.cur, date: d, photo: v.photo || '', ai: !!pre }, o));
     closeSheet(); save();
     const T = targets(me()), t = dayTotals(S.cur, d);
@@ -1370,7 +1374,7 @@ function editMember(id) {
       const before = S.meds.filter(m => m.member === id && m.slots && m.slots.length).map(m => ({ m, old: m.slots.map(sl => anchorTime(id, sl)) }));
       Object.assign(mem(id), o);
       before.forEach(({ m, old }) => { const nw = m.slots.map(sl => anchorTime(id, sl)); S.intakes.forEach(it => { if (it.med === m.id && it.date >= today()) { const k = old.indexOf(it.time); if (k >= 0) it.time = nw[k]; } }); });
-    } else { const nid = 'm' + uid(); S.members.push(Object.assign(mkMember(nid, name, o.emoji), o)); S.cur = nid; }
+    } else { const nid = 'm' + uid(); S.members.push(Object.assign(mkMember(nid, name, o.emoji), o)); S.cur = nid; if (ME_NEW) { S.me = nid; ME_NEW = false; } }
     closeSheet(); save(); toast('Сохранено');
   };
 }
@@ -1384,7 +1388,7 @@ function delMember(id) {
 function openSettings() {
   const size = (localStorage.getItem(KEY) || '').length;
   let h = '<h3>Настройки<button class="x" onclick="closeSheet()">✕</button></h3>' + (FRAMED ? '' : syncCard()) + '<div class="card" style="background:var(--bg)"><h2>' + (S.members.length > 1 ? 'Семья' : 'Профиль') + '</h2>' +
-    S.members.map(m => '<div class="row tap" onclick="editMember(\'' + m.id + '\')"><div class="ic">' + esc(m.emoji) + '</div><div class="mid"><div>' + esc(m.name) + '</div><div class="small mute">' + (m.allergies ? 'аллергии: ' + esc(m.allergies) : 'профиль') + '</div></div><div class="end mute">›</div></div>').join('') +
+    visibleMembers().map(m => '<div class="row tap" onclick="editMember(\'' + m.id + '\')"><div class="ic">' + esc(m.emoji) + '</div><div class="mid"><div>' + esc(m.name) + '</div><div class="small mute">' + (m.allergies ? 'аллергии: ' + esc(m.allergies) : 'профиль') + '</div></div><div class="end mute">›</div></div>').join('') +
     '<button class="link" onclick="editMember()">＋ Добавить участника</button></div>' +
     '<div class="card" style="background:var(--bg)"><h2>Напоминания</h2><div class="small">Пока приложение открыто, оно подскажет, когда пора принять лекарство. Надёжные напоминания при закрытом приложении появятся на этапе 3 (Telegram-бот).</div><div class="btns"><button class="btn sec sm" onclick="askNotif()">Разрешить уведомления</button></div></div>' +
     (AI.s ? '<div class="card" style="background:var(--bg)"><h2>ИИ</h2><div class="small">Фото еды и разборы считает Claude (в этой версии приложения).</div></div>' :
@@ -1395,7 +1399,7 @@ function openSettings() {
     '<div class="btns"><button class="btn sec" onclick="exportJSON()">⬇️ Экспорт</button><button class="btn sec" onclick="$(\'#imp\').click()">⬆️ Импорт / набор</button></div>' + (FRAMED ? '' : '<div class="btns"><button class="btn sec" id="pasteBtn" onclick="openPasteBackup()">📋 Перенести данные (вставить текст)</button></div>') + '<input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importSetupFile(this.files[0])">' +
     '<label class="f" style="margin-top:10px"><span>Ссылка с личным набором (назначения, правила, режим)</span><input class="inp" id="setupLink" placeholder="Вставьте ссылку целиком"></label><div class="btns"><button class="btn sec sm" id="setupLinkBtn" onclick="setupFromText($(\'#setupLink\').value)">Загрузить набор</button></div>' +
     (S.demo ? '<div class="btns"><button class="btn sec" onclick="closeSheet(true);clearDemo()">Убрать пример данных</button></div>' : '') +
-    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.4 · 20.12.2026</div>';
+    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.5 · 20.12.2026</div>';
   openSheet(h);
   const g = gemCfg() || {}; if ($('#gemKey')) { $('#gemKey').value = g.key || ''; $('#gemModel').value = g.model || 'gemini-flash-latest'; }
 }
@@ -1413,9 +1417,108 @@ function importJSON(f) {
 function wipe() { ask('Стереть все данные на этом устройстве?', 'Стереть', () => { S = blank(); save(); toast('Данные стёрты'); }); }
 function askNotif() { if (!('Notification' in window)) return toast('Этот браузер не поддерживает уведомления'); Notification.requestPermission().then(p => toast(p === 'granted' ? 'Уведомления включены' : 'Уведомления не разрешены')); }
 
+/* ===== Понятные строки для Таблицы ===== */
+function memberName(id) { const m = mem(id); return m ? m.name : (id || ''); }
+function slotsText(x) { return x.slots && x.slots.length ? x.slots.map(sl => slotLabel(sl) + ' (' + anchorTime(x.member, sl) + ')').join('; ') : (x.times || []).join(', '); }
+function summarize(t, x) {
+  try {
+    if (t === 'meals') return (MEAL[x.kind] || MEAL.snack).n + ': ' + x.name + ' — ' + (x.kcal || 0) + ' ккал, Б ' + (x.p || 0) + ' / Ж ' + (x.f || 0) + ' / У ' + (x.c || 0) + ' г' + (x.desc ? '. ' + x.desc : '') + ((x.tags || []).length ? '. Отметки: ' + x.tags.map(g => (TAGS[g] || g).replace(/^\S+\s/, '')).join(', ') : '') + (x.harm ? '. Вредное: ' + HARM[x.harm] : '');
+    if (t === 'meds') return x.name + ' — ' + (x.dose || '') + '; ' + slotsText(x) + '; курс ' + (x.start || '?') + ' — ' + (x.end || 'без срока') + (x.note ? '; ' + x.note : '');
+    if (t === 'intakes') { const m = S.meds.find(z => z.id === x.med); return (m ? m.name : x.med) + ' — ' + (x.status === 'taken' ? 'принято' : 'пропуск') + (x.ts ? ' в ' + new Date(x.ts).toTimeString().slice(0, 5) : ''); }
+    if (t === 'metrics') return (MT[x.type] || { n: x.type, u: '' }).n + ': ' + (x.type === 'bp' ? x.v + '/' + x.v2 + (x.v3 ? ', пульс ' + x.v3 : '') : x.v) + ' ' + ((MT[x.type] || {}).u || '') + (x.note ? ' (' + x.note + ')' : '');
+    if (t === 'records') return (RK[x.kind] || { n: '' }).n + ': ' + x.title + (x.labs && x.labs.length ? ' — ' + x.labs.map(l => l.n + ' ' + l.v + ' ' + (l.u || '')).join('; ') : '');
+    if (t === 'workouts') return (WK[x.kind] || WK.other).n + ' ' + x.min + ' мин' + (x.kcal ? ', ' + x.kcal + ' ккал' : '');
+    if (t === 'drinks') return (DRINK[x.kind] || DRINK.beer).n + ' ' + x.ml + ' мл × ' + (x.count || 1) + ' (' + fmt(units(x), 1) + ' доз)';
+    if (t === 'water') return x.n + ' стак. = ' + fmt(x.n * GLASS_ML / 1000, 2) + ' л';
+    if (t === 'members') return x.name + ' — цель: ' + ((GOAL[x.goal] || GOAL.keep).n).toLowerCase() + (x.course && x.course.review ? '; проверка курса ' + x.course.review.date : '');
+    if (t === 'shared') return x.id === 'gemini' ? 'Ключ Gemini (общий для телефонов)' : x.id;
+  } catch (e) { }
+  return x.name || x.title || '';
+}
+
+/* ===== Мои записи на моём телефоне ===== */
+function locked() { return !!(S.me && !S.showAll && mem(S.me)); }
+function visibleMembers() { return locked() ? S.members.filter(m => m.id === S.me) : S.members; }
+function setMe(id) { S.me = id; S.cur = id; save(); }
+
+/* ===== Опросник: обновить курс добавок и лекарств ===== */
+const COURSE_PROMPT = 'Ты опытный нутрициолог. Проверь схему приёма добавок и лекарств одного человека. Ответь по-русски, коротко, списком: ' +
+  '1) что хорошо; 2) что стоит поменять по времени приёма (с едой / натощак / вместе нельзя: железо и кальций/магний/цинк, жирорастворимые витамины с жирной едой, кофе и чай отдельно, магний вечером и т. п.); ' +
+  '3) возможные пересечения и дублирования (два средства с одним веществом); 4) что обсудить с врачом. ' +
+  'Не придумывай новые дозировки и не отменяй назначения врача — только советуй обсудить. Если что-то может быть опасно (взаимодействие с лекарством, превышение верхнего допустимого уровня), напиши это первым пунктом. Не больше 12 пунктов.';
+let COURSE_DRAFT = null;
+function openCourse() {
+  const m = me(), t = today();
+  const mine_ = S.meds.filter(x => x.member === m.id).sort((a, b) => (a.end && a.end < t) - (b.end && b.end < t) || a.name.localeCompare(b.name));
+  COURSE_DRAFT = { rows: mine_.map(x => ({ id: x.id, name: x.name, dose: x.dose || '', ended: !!(x.active === false || (x.end && x.end < t)), choice: x.active === false || (x.end && x.end < t && daysBetween(x.end, t) > 60) ? 'stop' : 'keep' })), add: [] };
+  drawCourse();
+}
+function drawCourse() {
+  const D = COURSE_DRAFT, m = me(), c = m.course || {};
+  let h = '<h3>Обновить курс<button class="x" onclick="closeSheet()">✕</button></h3><p class="small mute" style="margin:-6px 0 10px">По каждой позиции отметьте, что сейчас. Время приёма берётся из режима дня.</p>';
+  D.rows.forEach((r, i) => {
+    h += '<div class="card" style="background:var(--bg);margin-bottom:8px" data-crow="' + i + '"><div style="font-weight:600">' + esc(r.name) + '</div><div class="small mute">' + esc(r.dose) + (r.ended ? ' · курс закончен' : '') + '</div>' +
+      '<div class="seg" style="margin:8px 0 0">' + [['keep', 'Принимаю'], ['stop', 'Не принимаю'], ['change', 'Изменить дозу']].map(o => '<button type="button" class="' + (r.choice === o[0] ? 'on' : '') + '" onclick="COURSE_DRAFT.rows[' + i + '].choice=\'' + o[0] + '\';drawCourse()">' + o[1] + '</button>').join('') + '</div>' +
+      (r.choice === 'change' ? '<label class="f" style="margin:8px 0 0"><span>Новая доза</span><input class="inp" id="cDose' + i + '" value="' + esc(r.dose) + '" oninput="COURSE_DRAFT.rows[' + i + '].dose=this.value"></label>' : '') + '</div>';
+  });
+  if (!D.rows.length) h += '<div class="empty">Пока ничего не записано — добавьте ниже.</div>';
+  D.add.forEach((a, i) => {
+    h += '<div class="card" style="background:var(--bg);margin-bottom:8px"><div class="frow"><label class="f" style="flex:2"><span>Новое: название</span><input class="inp" id="aName' + i + '" value="' + esc(a.name) + '" oninput="COURSE_DRAFT.add[' + i + '].name=this.value" placeholder="Омега-3 (Now Foods)"></label><label class="f"><span>Доза</span><input class="inp" id="aDose' + i + '" value="' + esc(a.dose) + '" oninput="COURSE_DRAFT.add[' + i + '].dose=this.value" placeholder="1 капсула"></label></div>' +
+      '<div class="frow"><label class="f"><span>Когда</span><select class="inp" id="aA' + i + '" onchange="COURSE_DRAFT.add[' + i + '].a=this.value">' + Object.keys(ANCH).map(k => '<option value="' + k + '"' + (a.a === k ? ' selected' : '') + '>' + ANCH[k].n + '</option>').join('') + '</select></label><label class="f"><span>Как</span><select class="inp" id="aO' + i + '" onchange="COURSE_DRAFT.add[' + i + '].o=+this.value">' + OFFS.map(o => '<option value="' + o + '"' + (a.o === o ? ' selected' : '') + '>' + (o === 0 ? 'во время' : o < 0 ? 'за ' + (-o) + ' мин' : 'через ' + o + ' мин') + '</option>').join('') + '</select></label></div>' +
+      '<button type="button" class="link" onclick="COURSE_DRAFT.add.splice(' + i + ',1);drawCourse()">Убрать</button></div>';
+  });
+  h += '<button type="button" class="btn sec sm" id="cAdd" onclick="COURSE_DRAFT.add.push({name:\'\',dose:\'\',a:\'breakfast\',o:0});drawCourse()">＋ Добавить позицию</button>' +
+    '<div class="frow" style="margin-top:12px"><label class="f"><span>Курс до (пусто — без срока)</span><input class="inp" type="date" id="cEnd" value="' + esc(D.end != null ? D.end : (c.end || '')) + '" onchange="COURSE_DRAFT.end=this.value"></label></div>' +
+    '<label class="f"><span>Что сказал врач или нутрициолог, цель курса (необязательно)</span><textarea class="inp" id="cNote" rows="2" oninput="COURSE_DRAFT.note=this.value">' + esc(D.note != null ? D.note : (c.note || '')) + '</textarea></label>' +
+    '<div class="btns"><button class="btn" id="cSave" onclick="saveCourse()">Сохранить курс</button></div>';
+  openSheet(h);
+}
+function saveCourse() {
+  const D = COURSE_DRAFT, m = me(), t = today(), end = $('#cEnd').value || '';
+  if (end && end < t) { $('#cEnd').classList.add('err'); toast('Дата окончания уже прошла'); return; }
+  for (let i = 0; i < D.add.length; i++) if (!D.add[i].name.trim()) { $('#aName' + i).classList.add('err'); toast('Укажите название'); return; }
+  let kept = 0, stopped = 0, added = 0;
+  D.rows.forEach(r => {
+    const x = S.meds.find(z => z.id === r.id); if (!x) return;
+    if (r.choice === 'stop') { if (!(x.active === false || (x.end && x.end < t))) { x.end = addDays(t, -1) < x.start ? x.start : addDays(t, -1); x.active = false; } stopped++; return; }
+    if (x.active === false || (x.end && x.end < t) || !x.start || x.start > t) x.start = t; x.active = true; x.end = end; if (r.choice === 'change') x.dose = r.dose.trim(); kept++;
+  });
+  D.add.forEach(a => { S.meds.push({ id: uid(), member: m.id, name: a.name.trim(), dose: a.dose.trim(), perDose: 1, unit: 'шт', times: [], slots: [{ a: a.a, o: +a.o || 0 }], days: [], start: t, end, stock: '', note: '', active: true }); added++; });
+  m.course = Object.assign({}, m.course || {}, { end, note: (D.note != null ? D.note : (m.course || {}).note || '').trim(), updated: t });
+  save();
+  const msg = 'Курс обновлён: принимаю ' + (kept + added) + ', убрано ' + stopped;
+  if (AI.any) { closeSheet(); toast(msg); setTimeout(() => reviewCourse(), 300); } else { closeSheet(); toast(msg); }
+}
+function courseText(m) {
+  const t = today(), act = S.meds.filter(x => x.member === m.id && medOn(x, t));
+  return 'Сейчас принимает:\n' + (act.length ? act.map(x => '- ' + x.name + ', ' + (x.dose || 'доза не указана') + ', ' + slotsText(x) + (x.note ? ' (' + x.note + ')' : '')).join('\n') : '- ничего') +
+    '\nРежим дня: подъём ' + planOf(m.id).wake + ', завтрак ' + planOf(m.id).breakfast + ', обед ' + planOf(m.id).lunch + ', ужин ' + planOf(m.id).dinner + ', сон ' + planOf(m.id).sleep + '.' +
+    (m.course && m.course.note ? '\nКомментарий врача / цель: ' + m.course.note : '');
+}
+let CRS_CTL = null;
+async function reviewCourse() {
+  const m = me();
+  openSheet('<h3>Проверка курса<button class="x" onclick="closeSheet()">✕</button></h3><div class="small mute" style="margin:-6px 0 10px">Советы ИИ в роли нутрициолога. Это не назначение: дозы и отмену лекарств решает врач.</div><div id="crsOut" style="white-space:pre-wrap">' + (AI.any ? AI.who + ' смотрит курс… (до минуты)' : 'Подключите ключ Gemini: ⚙️ → ИИ.') + '</div><div class="btns"><button class="btn sec" id="crsStop" onclick="CRS_CTL&&CRS_CTL.abort()">Стоп</button></div>');
+  if (!AI.any) return;
+  CRS_CTL = new AbortController();
+  const out = $('#crsOut');
+  try {
+    const txt = await aiText(COURSE_PROMPT + '\n\n' + ctxText(m, today()).split('\nСегодня уже:')[0] + '\n\n' + courseText(m), { signal: CRS_CTL.signal, onText: ({ text }) => { if ($('#crsOut')) $('#crsOut').textContent = text; } });
+    m.course = Object.assign({}, m.course || {}, { review: { date: today(), text: String(txt).slice(0, 6000) } });
+    save(); if ($('#crsOut')) $('#crsOut').textContent = txt; if ($('#crsStop')) $('#crsStop').hidden = true;
+  } catch (e) { aiOff(e); if (out && $('#crsOut')) $('#crsOut').textContent = (e.text || '') + '\n' + aiErr(e); }
+}
+function courseCard(m) {
+  const c = m.course || {}, r = c.review;
+  return '<div class="card" id="courseCard"><h2>Курс <a onclick="openCourse()">📝 Обновить</a></h2><div class="small">' + (c.updated ? 'Обновлён ' + fd(c.updated, true) + (c.end ? ' · до ' + fd(c.end, true) : ' · без срока') : 'Ответьте на короткий опрос: что принимаете сейчас, что закончили, что добавили.') + '</div>' +
+    (c.note ? '<div class="small mute" style="margin-top:4px">' + esc(c.note) + '</div>' : '') +
+    (r ? '<details style="margin-top:8px"><summary class="small" style="cursor:pointer">Проверка нутрициолога-ИИ от ' + fd(r.date, true) + '</summary><div class="small" style="white-space:pre-wrap;margin-top:6px">' + esc(r.text) + '</div></details>' : '') +
+    '<div class="btns" style="flex-wrap:wrap"><button class="btn sm" id="courseBtn" onclick="openCourse()">📝 Обновить курс</button>' + (AI.any ? '<button class="btn sec sm" id="reviewBtn" onclick="reviewCourse()">✨ Проверить курс</button>' : '') + '</div></div>';
+}
+
 /* ===== Синхронизация через Google Таблицу (как в бюджете) ===== */
 const SKEY = 'health.sync', SYNC_T = ['members', 'meds', 'intakes', 'metrics', 'records', 'meals', 'workouts', 'drinks', 'water', 'shared'];
-let SY = null, SYNC_TIMER = null, SYNC_AGAIN = false, APPLYING = false;
+let ME_NEW = false, SY = null, SYNC_TIMER = null, SYNC_AGAIN = false, APPLYING = false;
 try { SY = JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch (e) { SY = null; }
 if (SY) { SY.busy = false; }
 function syncStore() { try { if (SY) localStorage.setItem(SKEY, JSON.stringify(Object.assign({}, SY, { busy: false }))); else localStorage.removeItem(SKEY); } catch (e) { toast('Не хватает места в памяти браузера'); } }
@@ -1461,6 +1564,7 @@ async function syncApi(ops) {
   }
   return last;
 }
+function opOf(t, k, j) { let x = {}; try { x = JSON.parse(j); } catch (e) { } return { t, id: k, j, w: memberName(t === 'members' ? x.id : x.member), h: summarize(t, x) }; }
 function scheduleSync(ms) { if (!SY || !SY.base || APPLYING) return; clearTimeout(SYNC_TIMER); SYNC_TIMER = setTimeout(() => syncNow(), ms == null ? 1500 : ms); }
 async function syncNow(manual) {
   if (!SY || !SY.base) return false;
@@ -1468,7 +1572,7 @@ async function syncNow(manual) {
   SY.busy = true; syncUI();
   try {
     const B = SY.base, L = localMap(), ops = [];
-    SYNC_T.forEach(t => { const lt = L[t], bt = B[t] || {}; new Set(Object.keys(lt).concat(Object.keys(bt))).forEach(k => { if (lt[k] !== bt[k]) ops.push(lt[k] === undefined ? { t, id: k, del: true } : { t, id: k, j: lt[k] }); }); });
+    SYNC_T.forEach(t => { const lt = L[t], bt = B[t] || {}; new Set(Object.keys(lt).concat(Object.keys(bt))).forEach(k => { if (lt[k] !== bt[k]) ops.push(lt[k] === undefined ? { t, id: k, del: true } : opOf(t, k, lt[k])); }); });
     const r = await syncApi(ops), Sv = r.data || {};
     const L2 = localMap(), F = {};
     SYNC_T.forEach(t => {
@@ -1518,7 +1622,7 @@ async function connectSync(url, token, how) {
   const serverHas = SYNC_T.some(t => t !== 'shared' && t !== 'members' && Object.keys(Sv[t] || {}).length) || Object.keys(Sv.members || {}).length > 0;
   const localHas = !S.demo && (S.meals.length + S.meds.length + S.metrics.length + S.records.length + S.intakes.length + S.workouts.length) > 0;
   if (S.demo) { const keep = S.members.map(m => mkMember(m.id, m.name, m.emoji, m.sex)); S = Object.assign(blank(), { members: keep }); S.demo = false; }
-  if (!serverHas) { SY.base = {}; syncStore(); await syncNow(); toast('Подключено: данные этого телефона отправлены в Таблицу'); closeSheet(); render(); return true; }
+  if (!serverHas) { if (!S.me) S.me = S.cur; SY.base = {}; syncStore(); await syncNow(); toast('Подключено: данные этого телефона отправлены в Таблицу'); closeSheet(); render(); return true; }
   const take = () => { SY.base = Sv; APPLYING = true; applyMap(Sv); save(true); APPLYING = false; syncStore(); render(); toast('Подключено: данные семьи загружены'); pickMe(); };
   if (!localHas || how === 'server') { take(); return true; }
   SY = prev;
@@ -1527,8 +1631,8 @@ async function connectSync(url, token, how) {
 }
 function pickMe() {
   openSheet('<h3>Кто пользуется этим телефоном?<button class="x" onclick="closeSheet()">✕</button></h3><div class="small mute" style="margin:-6px 0 10px">Это можно поменять в любой момент кнопками с именами вверху.</div>' +
-    S.members.map(m => '<div class="row tap" data-me="' + m.id + '" onclick="setCur(\'' + m.id + '\');closeSheet()"><div class="ic">' + esc(m.emoji) + '</div><div class="mid">' + esc(m.name) + '</div><div class="end mute">›</div></div>').join('') +
-    '<div class="btns"><button class="btn sec" id="meNew" onclick="editMember()">＋ Это новый участник</button></div>');
+    S.members.map(m => '<div class="row tap" data-me="' + m.id + '" onclick="setMe(\'' + m.id + '\');closeSheet()"><div class="ic">' + esc(m.emoji) + '</div><div class="mid">' + esc(m.name) + '</div><div class="end mute">›</div></div>').join('') +
+    '<div class="btns"><button class="btn sec" id="meNew" onclick="ME_NEW=true;editMember()">＋ Это новый участник</button></div>');
 }
 function disconnectSync() { ask('Отключить синхронизацию на этом телефоне? Записи останутся здесь, но перестанут обмениваться с Таблицей.', 'Отключить', () => { SY = null; syncStore(); syncUI(); render(); toast('Синхронизация отключена'); }); }
 function syncCard() {
@@ -1539,6 +1643,7 @@ function syncCard() {
   const when = SY.at ? new Date(SY.at).toLocaleString(ctxLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ещё не было';
   return '<div class="card" style="background:var(--bg)" id="syncCard"><h2>Синхронизация <span class="tag ' + (SY.err ? 'bad' : 'ok') + '" style="text-transform:none;letter-spacing:0">' + (SY.err ? 'ошибка' : 'включена') + '</span></h2>' +
     '<div class="small">Последняя: ' + when + (SY.err ? '<br><span class="bad">' + esc(SY.err) + '</span>' : '') + '</div><div class="small mute" style="margin-top:4px">Фото еды и документов хранятся только на этом телефоне.</div>' +
+    '<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="syAll" ' + (S.showAll ? 'checked' : '') + ' onchange="S.showAll=this.checked;fix();save();openSettings()"> Показывать на этом телефоне записи других участников</label>' +
     '<div class="btns" style="flex-wrap:wrap"><button class="btn sm" id="syNow" onclick="syncNow(true)">Синхронизировать</button><button class="btn sec sm" id="syShare" onclick="openSyncLink()">Ссылка для другого телефона</button><button class="btn sec sm" onclick="pickMe()">Кто я</button><button class="btn danger sm" onclick="disconnectSync()">Отключить</button></div></div>';
 }
 function ctxLocale() { try { return navigator.language || 'ru-RU'; } catch (e) { return 'ru-RU'; } }
