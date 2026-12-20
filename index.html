@@ -1399,7 +1399,7 @@ function openSettings() {
     '<div class="btns"><button class="btn sec" onclick="exportJSON()">⬇️ Экспорт</button><button class="btn sec" onclick="$(\'#imp\').click()">⬆️ Импорт / набор</button></div>' + (FRAMED ? '' : '<div class="btns"><button class="btn sec" id="pasteBtn" onclick="openPasteBackup()">📋 Перенести данные (вставить текст)</button></div>') + '<input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importSetupFile(this.files[0])">' +
     '<label class="f" style="margin-top:10px"><span>Ссылка с личным набором (назначения, правила, режим)</span><input class="inp" id="setupLink" placeholder="Вставьте ссылку целиком"></label><div class="btns"><button class="btn sec sm" id="setupLinkBtn" onclick="setupFromText($(\'#setupLink\').value)">Загрузить набор</button></div>' +
     (S.demo ? '<div class="btns"><button class="btn sec" onclick="closeSheet(true);clearDemo()">Убрать пример данных</button></div>' : '') +
-    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.5 · 20.12.2026</div>';
+    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.5.1 · 20.12.2026</div>';
   openSheet(h);
   const g = gemCfg() || {}; if ($('#gemKey')) { $('#gemKey').value = g.key || ''; $('#gemModel').value = g.model || 'gemini-flash-latest'; }
 }
