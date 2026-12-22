@@ -300,6 +300,7 @@ function fix() {
   for (const k of Object.keys(b)) if (S[k] == null) S[k] = b[k];
   S.members.forEach(m => { m.goals = Object.assign({}, GOALS0, m.goals || {}); if (!m.activity) m.activity = 'mid'; if (!m.goal) m.goal = 'keep'; m.plan = Object.assign({}, PLAN0, m.plan || {}); if (!m.train) m.train = []; if (!m.rules) m.rules = []; if (m.rulesText == null) m.rulesText = ''; });
   if (S.v < 2) { S.members.forEach(m => { if (+m.goals.kcal === 2000) m.goals.kcal = ''; }); S.v = 2; }
+  S.meals.forEach(x => { if (x.harm && typeof HARM !== 'undefined' && !HARM[x.harm]) x.harm = ''; if (x.tags && typeof TAGS !== 'undefined') x.tags = x.tags.filter(t => TAGS[t]); });
   if (S.me && !S.members.find(m => m.id === S.me)) S.me = null;
   if (locked()) S.cur = S.me;
   if (!S.members.find(m => m.id === S.cur)) S.cur = S.members[0] && S.members[0].id;
@@ -955,12 +956,17 @@ aiInit();
   } catch (e) { }
 })();
 function fileB64(f) { return new Promise((res, rej) => { shrink(f, 1280).then(u => res({ mime: 'image/jpeg', data: u.split(',')[1] }), rej); }); }
+let GEM_THINK = true;
 async function gemCall(prompt, file, json, signal) {
   const g = gemCfg() || {}, parts = [{ text: prompt }];
   if (file) { const b = await fileB64(file); parts.push({ inline_data: { mime_type: b.mime, data: b.data } }); }
   let r;
-  try { r = await fetch('https:' + '\/\/generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(g.model || 'gemini-flash-latest') + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': g.key }, signal, body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.5 } }) }); }
-  catch (e) { throw { code: e && e.name === 'AbortError' ? 'cancelled' : 'upstream_error' }; }
+  const gc = json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.5 }; if (GEM_THINK) gc.thinkingConfig = { thinkingLevel: 'low' };
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 90000); if (signal) signal.addEventListener('abort', () => ac.abort());
+  try { r = await fetch('https:' + '\/\/generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(g.model || 'gemini-flash-latest') + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': g.key }, signal: ac.signal, body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: gc }) }); }
+  catch (e) { throw { code: e && e.name === 'AbortError' ? (signal && signal.aborted ? 'cancelled' : 'timeout') : 'upstream_error' }; }
+  finally { clearTimeout(tm); }
+  if (r.status === 400 && GEM_THINK) { let t = ''; try { t = await r.clone().text(); } catch (e) { } if (/thinking/i.test(t)) { GEM_THINK = false; return gemCall(prompt, file, json, signal); } }
   if (r.status === 429) throw { code: 'rate_limited' };
   if (r.status === 400 || r.status === 403) { let m = ''; try { m = (await r.json()).error.message; } catch (e) { } throw { code: /key/i.test(m) ? 'bad_key' : /model/i.test(m) ? 'bad_model' : 'upstream_error', message: m }; }
   if (!r.ok) throw { code: 'upstream_error' };
@@ -978,7 +984,7 @@ async function aiText(prompt, o) {
 function aiOff(e) { const c = e && e.code; if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(c)) { AI.any = false; AI.img = false; render(); } if (c === 'images_unavailable') { AI.img = false; render(); } }
 function aiErr(e) {
   const c = e && e.code;
-  return ({ bad_key: 'Ключ Gemini не подошёл. Проверьте его в ⚙️ → ИИ.', bad_model: 'Модель Gemini не найдена. Проверьте название в ⚙️ → ИИ.', not_granted: 'Доступ к Claude не разрешён — ИИ-кнопки скрыты.', sampling_disabled: 'Claude недоступен для этого аккаунта.', rate_limited: 'Слишком много запросов. Попробуйте через пару минут.', image_rejected: 'Это фото не подошло. Попробуйте другое (JPEG или PNG).', invalid_json: 'Claude ответил не в том формате. Нажмите ещё раз.', refused: 'Claude не стал оценивать это фото.', session_expired: 'Нужно заново войти в Claude.', cancelled: 'Остановлено.' })[c] || 'Не получилось связаться с Claude. Попробуйте ещё раз.';
+  return ({ bad_key: 'Ключ Gemini не подошёл. Проверьте его в ⚙️ → ИИ.', bad_model: 'Модель Gemini не найдена. Проверьте название в ⚙️ → ИИ.', not_granted: 'Доступ к Claude не разрешён — ИИ-кнопки скрыты.', sampling_disabled: 'Claude недоступен для этого аккаунта.', rate_limited: 'Слишком много запросов. Попробуйте через пару минут.', timeout: 'ИИ не ответил за 90 секунд. Попробуйте ещё раз.', image_rejected: 'Это фото не подошло. Попробуйте другое (JPEG или PNG).', invalid_json: 'Claude ответил не в том формате. Нажмите ещё раз.', refused: 'Claude не стал оценивать это фото.', session_expired: 'Нужно заново войти в Claude.', cancelled: 'Остановлено.' })[c] || 'Не получилось связаться с Claude. Попробуйте ещё раз.';
 }
 function ctxText(m, d) {
   const T = targets(m), t = dayTotals(m.id, d), a = age(m);
@@ -1007,13 +1013,62 @@ function photoPick(d, cam) {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; if (cam) inp.setAttribute('capture', 'environment'); inp.id = 'photoIn'; inp.style.display = 'none'; document.body.appendChild(inp);
   inp.onchange = async () => {
     const f = inp.files[0]; inp.remove(); if (!f) return;
-    let thumb = ''; try { thumb = await shrink(f, 360); } catch (e) { }
-    openSheet('<h3>Считаю КБЖУ…<button class="x" onclick="closeSheet()">✕</button></h3>' + (thumb ? '<img class="bigimg" src="' + thumb + '" alt="">' : '') + '<p class="mute" id="aiState">' + AI.who + ' смотрит на фото. Обычно это 10–30 секунд.</p>');
-    try { const r = await aiFood(me(), d, '', f); r.photo = thumb; addMeal(d, null, r); }
-    catch (e) { aiOff(e); const st = $('#aiState'); if (st) st.innerHTML = (e.code === 'no_food' ? 'На фото не видно еды. Попробуйте другое фото или запишите вручную.' : esc(aiErr(e))) + '<div class="btns"><button class="btn sec" onclick="addMeal(\'' + d + '\')">Записать вручную</button></div>'; }
+    let thumb = '', big = '';
+    try { thumb = await shrink(f, 360); big = await shrink(f, 1024); } catch (e) { toast('Не удалось открыть фото'); return; }
+    // Время снимка: у фото из камеры — сейчас, у фото из галереи — когда оно снято (если не старше 3 дней)
+    const now = Date.now(), lm = +f.lastModified || now, ts = cam || lm > now || now - lm > 3 * 864e5 ? now : lm, dt = new Date(ts);
+    const date = cam ? d : isoLocal(dt), time = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+    const m = me(), x = { id: uid(), member: m.id, date, time, kind: kindAt(m, time), name: 'Распознаю фото…', kcal: 0, p: 0, f: 0, c: 0, desc: '', harm: '', tags: [], photo: thumb, photoBig: big, ai: true, pending: Date.now() };
+    S.meals.push(x); closeSheet(); save();
+    toast('📷 Фото принято. Можно убрать телефон — КБЖУ посчитаются сами');
+    mealJob(x.id);
   };
   inp.click();
 }
+function isoLocal(dt) { return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); }
+/* Приём пищи по времени снимка: ближайший по распорядку дня */
+function kindAt(m, hm) {
+  const P = Object.assign({}, PLAN0, m.plan || {}), toM = t => { const a = String(t || '').split(':'); return +a[0] * 60 + (+a[1] || 0); }, t = toM(hm);
+  if (t < toM(P.wake) - 60 || t > toM(P.dinner) + 150) return 'snack';
+  let best = 'snack', bd = 1e9; ['breakfast', 'lunch', 'snack', 'dinner'].forEach(k => { const v = Math.abs(t - toM(P[k])); if (v < bd) { bd = v; best = k; } });
+  return best;
+}
+/* Отправить фото на распознавание: на сервер (работает и с закрытым телефоном) или прямо отсюда */
+const JOBS = {};
+async function mealJob(id) {
+  if (JOBS[id]) return; JOBS[id] = 1;
+  try {
+    let x = S.meals.find(z => z.id === id); if (!x || !x.pending || !x.photoBig) return;
+    const m = mem(x.member) || me(), prompt = FOOD_PROMPT + '\n\n' + ctxText(m, x.date) + '\nВремя снимка: ' + x.time + '.';
+    if (SY && SY.base && !SY.noPhoto) {
+      for (let i = 0; i < 3 && JSON.stringify(localMap().meals[id] || '') !== JSON.stringify((SY.base.meals || {})[id] || ''); i++) await syncNow();
+      let r = null;
+      try { r = await fetch(SY.url, { method: 'POST', body: JSON.stringify({ token: SY.token, photo: { id, who: m.name, prompt, data: x.photoBig.split(',')[1] } }) }).then(a => a.json()); } catch (e) { r = null; }
+      if (r && r.queued) {
+        x = S.meals.find(z => z.id === id); if (x) { delete x.photoBig; save(true); }
+        fetch(SY.url + (SY.url.indexOf('?') >= 0 ? '&' : '?') + 'api=1&work=1&token=' + encodeURIComponent(SY.token)).then(() => syncNow(), () => { });
+        [20, 45, 90].forEach(s2 => setTimeout(() => { if (S.meals.some(z => z.pending)) syncNow(); }, s2 * 1000));
+        return;
+      }
+      if (r && r.ok && !r.queued) { SY.noPhoto = true; syncStore(); } // старый сервер (Code.gs v2) — считаем здесь
+      else if (!r) return; // нет связи — попробуем при следующем открытии
+    }
+    if (!AI.img) return;
+    let res = null, err = null;
+    try { res = await aiFoodUrl(m, x.date, x.photoBig); } catch (e) { err = e; }
+    x = S.meals.find(z => z.id === id); if (!x || !x.pending) return;
+    if (err && !['no_food', 'bad_key', 'bad_model'].includes(err.code)) return; // временная ошибка — повторим позже
+    delete x.pending; delete x.photoBig;
+    if (res) Object.assign(x, { name: res.name, kcal: res.kcal, p: res.p, f: res.f, c: res.c, desc: res.desc, harm: res.harm, tags: res.tags, advice: res.advice, grams: res.grams, conf: res.conf }), delete x.aiErr;
+    else Object.assign(x, { name: 'Фото не распознано', aiErr: err.code === 'no_food' ? 'На фото не видно еды' : aiErr(err) });
+    save();
+  } finally { delete JOBS[id]; }
+}
+async function aiFoodUrl(m, d, url) {
+  const b = await (await fetch(url)).blob();
+  return aiFood(m, d, '', new File([b], 'meal.jpg', { type: 'image/jpeg' }));
+}
+function resumeJobs() { S.meals.filter(x => x.pending && x.photoBig).forEach(x => mealJob(x.id)); }
 
 /* ===== Питание ===== */
 function macroBar(lbl, v, tgt) { const pc = tgt ? v / tgt * 100 : 0; return '<div class="mac"><div class="small"><span class="mute">' + lbl + '</span><br><b>' + fmt(v, 0) + '</b><span class="mute"> / ' + fmt(tgt, 0) + ' г</span></div><div class="bar"><i class="' + (pc > 115 ? 'over' : pc >= 85 ? 'ok' : '') + '" style="width:' + Math.min(100, pc) + '%"></i></div></div>'; }
@@ -1080,7 +1135,7 @@ function vFood() {
   Object.keys(MEAL).forEach(k => {
     const it = meals.filter(x => x.kind === k); if (!it.length) return;
     h += '<div class="small mute" style="margin:8px 0 0;font-weight:600">' + MEAL[k].ic + ' ' + MEAL[k].n + ' · ' + it.reduce((a, x) => a + (+x.kcal || 0), 0) + ' ккал</div>';
-    it.forEach(x => { h += '<div class="row first meal tap" data-meal="' + x.id + '" onclick="addMeal(\'' + d + '\',\'' + x.id + '\')">' + (x.photo ? '<img src="' + x.photo + '" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none">' : '') + '<div class="mid"><div>' + (x.time ? '<span class="mute small">' + x.time + '</span> ' : '') + esc(x.name) + '</div>' + (x.desc ? '<div class="small mute" style="white-space:normal">' + esc(x.desc) + '</div>' : '') + '<div class="small mute">' + ((x.tags || []).length ? x.tags.map(t => (TAGS[t] || '').split(' ')[0]).join('') + ' · ' : '') + 'Б ' + fmt(x.p || 0, 0) + ' · Ж ' + fmt(x.f || 0, 0) + ' · У ' + fmt(x.c || 0, 0) + (x.harm ? ' <span class="tag warn">' + HARM[x.harm] + '</span>' : '') + '</div></div><div class="end">' + fmt(x.kcal, 0) + '</div><button class="x" aria-label="Удалить" onclick="event.stopPropagation();delItem(\'meals\',\'' + x.id + '\')">✕</button></div>'; });
+    it.forEach(x => { h += '<div class="row first meal tap" data-meal="' + x.id + '" onclick="addMeal(\'' + d + '\',\'' + x.id + '\')">' + (x.photo ? '<img src="' + x.photo + '" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none">' : '') + '<div class="mid"><div>' + (x.time ? '<span class="mute small">' + x.time + '</span> ' : '') + (x.pending ? '⏳ <span class="mute">Распознаю фото…</span>' : esc(x.name)) + '</div>' + (x.aiErr ? '<div class="small warn" style="white-space:normal">⚠️ ' + esc(x.aiErr) + ' — нажмите, чтобы записать вручную</div>' : '') + (x.desc ? '<div class="small mute" style="white-space:normal">' + esc(x.desc) + '</div>' : '') + '<div class="small mute">' + ((x.tags || []).length ? x.tags.map(t => (TAGS[t] || '').split(' ')[0]).join('') + ' · ' : '') + 'Б ' + fmt(x.p || 0, 0) + ' · Ж ' + fmt(x.f || 0, 0) + ' · У ' + fmt(x.c || 0, 0) + (x.harm ? ' <span class="tag warn">' + HARM[x.harm] + '</span>' : '') + '</div></div><div class="end">' + (x.pending ? '…' : fmt(x.kcal, 0)) + '</div><button class="x" aria-label="Удалить" onclick="event.stopPropagation();delItem(\'meals\',\'' + x.id + '\')">✕</button></div>'; });
   });
   if (!meals.length) h += '<div class="empty">Ничего не записано</div>';
   h += '</div>' + rulesCard(m, d) + habitsCard(m, d) + waterCard(m, d);
@@ -1101,8 +1156,10 @@ function addMeal(d, id, pre) {
   const top = Object.values(freq).sort((a, b) => b.c - a.c).slice(0, 8).map(o => o.z);
   const hr = new Date().getHours(), kind0 = x ? x.kind : hr < 11 ? 'breakfast' : hr < 16 ? 'lunch' : hr < 21 ? 'dinner' : 'snack';
   const v = Object.assign({ name: '', desc: '', kcal: '', p: '', f: '', c: '', harm: '', photo: '' }, x || {}, pre || {});
+  if (x && (x.pending || x.aiErr)) { v.name = ''; v.kcal = ''; }
   let h = '<h3>' + (x ? 'Изменить' : pre ? 'Проверьте оценку' : 'Еда') + '<button class="x" onclick="closeSheet()">✕</button></h3>' +
-    (pre && pre.advice ? '<div class="alert info" id="aiAdvice"><span class="ai">✨</span><span>' + esc(pre.advice) + (pre.grams ? ' <span class="mute">Порция ≈ ' + pre.grams + ' г.</span>' : '') + (pre.conf === 'low' ? ' <span class="warn">Оценка неуверенная — поправьте, если знаете точнее.</span>' : '') + '</span></div>' : '') +
+    (x && x.pending ? '<div class="alert info">⏳ Фото ещё распознаётся. Если сохраните сейчас — ваши цифры останутся, результат ИИ не придёт.</div>' : '') +
+    (v.advice && !(x && x.pending) ? '<div class="alert info" id="aiAdvice"><span class="ai">✨</span><span>' + esc(v.advice) + (v.grams ? ' <span class="mute">Порция ≈ ' + v.grams + ' г.</span>' : '') + (v.conf === 'low' ? ' <span class="warn">Оценка неуверенная — поправьте, если знаете точнее.</span>' : '') + '</span></div>' : '') +
     (v.photo ? '<img src="' + v.photo + '" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;margin-bottom:8px">' : '') +
     '<div class="seg" id="fKind">' + Object.keys(MEAL).map(k => '<button type="button" data-k="' + k + '" class="' + (k === kind0 ? 'on' : '') + '">' + MEAL[k].ic + ' ' + MEAL[k].n + '</button>').join('') + '</div>' +
     (!x && !pre && top.length ? '<div class="small mute" style="margin-bottom:4px">Часто:</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' + top.map(t => '<button type="button" class="chip" data-n="' + esc(t.name) + '" data-k="' + t.kcal + '" data-p="' + (t.p || '') + '" data-f="' + (t.f || '') + '" data-c="' + (t.c || '') + '" data-h="' + (t.harm || '') + '" data-tg="' + (t.tags || []).join(',') + '">' + esc(t.name) + ' · ' + t.kcal + '</button>').join('') + '</div>' : '') +
@@ -1136,7 +1193,7 @@ function addMeal(d, id, pre) {
     for (const [sel, val] of [['#fKcal', k], ['#fP', p], ['#fF', f], ['#fC', c]]) if (isNaN(val) || val < 0) { $(sel).classList.add('err'); toast('Здесь нужно число'); return; }
     if (!k && (p || f || c)) k = p * 4 + f * 9 + c * 4;
     const o = { kind, name, kcal: Math.round(k), p: Math.round(p), f: Math.round(f), c: Math.round(c), harm, time: $('#fTime').value || '', desc: $('#fDesc').value.trim().slice(0, 300), tags: Array.from($('#fTags').querySelectorAll('.on')).map(b => b.dataset.t) };
-    if (x) Object.assign(x, o); else S.meals.push(Object.assign({ id: uid(), member: S.cur, date: d, photo: v.photo || '', ai: !!pre }, o));
+    if (x) { Object.assign(x, o); delete x.pending; delete x.photoBig; delete x.aiErr; } else S.meals.push(Object.assign({ id: uid(), member: S.cur, date: d, photo: v.photo || '', ai: !!pre }, o));
     closeSheet(); save();
     const T = targets(me()), t = dayTotals(S.cur, d);
     toast((x ? 'Сохранено' : 'Добавлено') + ' · за день ' + fmt(t.kcal, 0) + ' из ' + fmt(T.kcal, 0) + ' ккал');
@@ -1404,7 +1461,7 @@ function openSettings() {
     '<div class="btns"><button class="btn sec" onclick="exportJSON()">⬇️ Экспорт</button><button class="btn sec" onclick="$(\'#imp\').click()">⬆️ Импорт / набор</button></div>' + (FRAMED ? '' : '<div class="btns"><button class="btn sec" id="pasteBtn" onclick="openPasteBackup()">📋 Перенести данные (вставить текст)</button></div>') + '<input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importSetupFile(this.files[0])">' +
     '<label class="f" style="margin-top:10px"><span>Ссылка с личным набором (назначения, правила, режим)</span><input class="inp" id="setupLink" placeholder="Вставьте ссылку целиком"></label><div class="btns"><button class="btn sec sm" id="setupLinkBtn" onclick="setupFromText($(\'#setupLink\').value)">Загрузить набор</button></div>' +
     (S.demo ? '<div class="btns"><button class="btn sec" onclick="closeSheet(true);clearDemo()">Убрать пример данных</button></div>' : '') +
-    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.5.2 · 20.12.2026</div>';
+    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.6 · 22.12.2026</div>';
   openSheet(h);
   const g = gemCfg() || {}; if ($('#gemKey')) { $('#gemKey').value = g.key || ''; $('#gemModel').value = g.model || 'gemini-flash-latest'; }
 }
@@ -1531,18 +1588,18 @@ function syncStore() { try { if (SY) localStorage.setItem(SKEY, JSON.stringify(O
 function syncItems(t) {
   if (t === 'water') return Object.keys(S.water).filter(k => S.water[k]).map(k => { const p = k.split('|'); return { id: k, member: p[0], date: p[1], n: S.water[k] }; });
   if (t === 'shared') { const g = gemCfg(); return g && g.key ? [{ id: 'gemini', key: g.key, model: g.model || 'gemini-flash-latest' }] : []; }
-  if (t === 'meals') return S.meals.map(x => { const o = Object.assign({}, x); delete o.photo; return o; });
+  if (t === 'meals') return S.meals.map(x => { const o = Object.assign({}, x); delete o.photo; delete o.photoBig; return o; });
   if (t === 'records') return S.records.map(x => { const o = Object.assign({}, x); o.files = []; return o; });
   return S[t] || [];
 }
 function localMap() { const L = {}; SYNC_T.forEach(t => { L[t] = {}; syncItems(t).forEach(x => { if (x && x.id != null) L[t][String(x.id)] = JSON.stringify(x); }); }); return L; }
 function applyMap(F) {
   const keepPhoto = {}, keepFiles = {};
-  S.meals.forEach(x => { if (x.photo) keepPhoto[x.id] = x.photo; });
+  const keepBig = {}; S.meals.forEach(x => { if (x.photo) keepPhoto[x.id] = x.photo; if (x.photoBig) keepBig[x.id] = x.photoBig; });
   S.records.forEach(x => { if ((x.files || []).length) keepFiles[x.id] = x.files; });
   const arr = t => Object.keys(F[t] || {}).map(k => { try { return JSON.parse(F[t][k]); } catch (e) { return null; } }).filter(Boolean);
   ['members', 'meds', 'intakes', 'metrics', 'records', 'meals', 'workouts', 'drinks'].forEach(t => { S[t] = arr(t); });
-  S.meals.forEach(x => { if (keepPhoto[x.id]) x.photo = keepPhoto[x.id]; });
+  S.meals.forEach(x => { if (keepPhoto[x.id]) x.photo = keepPhoto[x.id]; if (keepBig[x.id] && x.pending) x.photoBig = keepBig[x.id]; });
   S.records.forEach(x => { if (keepFiles[x.id]) x.files = keepFiles[x.id]; });
   S.water = {}; arr('water').forEach(w => { if (w.n) S.water[w.id] = +w.n; });
   const g = arr('shared').find(x => x.id === 'gemini'), loc = gemCfg();
@@ -1689,7 +1746,8 @@ function openPasteBackup() {
   };
 }
 function prunePhotos() { const lim = addDays(today(), -21); let n = 0; S.meals.forEach(x => { if (x.photo && x.date < lim) { delete x.photo; n++; } }); return n; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { scheduleSync(300); resumeJobs(); } });
+setTimeout(resumeJobs, 2500);
 setInterval(() => { if (document.visibilityState !== 'hidden') scheduleSync(0); }, 60000);
 
 /* ===== Окна ===== */
