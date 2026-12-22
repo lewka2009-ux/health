@@ -1158,6 +1158,7 @@ function addMeal(d, id, pre) {
   const v = Object.assign({ name: '', desc: '', kcal: '', p: '', f: '', c: '', harm: '', photo: '' }, x || {}, pre || {});
   if (x && (x.pending || x.aiErr)) { v.name = ''; v.kcal = ''; }
   let h = '<h3>' + (x ? 'Изменить' : pre ? 'Проверьте оценку' : 'Еда') + '<button class="x" onclick="closeSheet()">✕</button></h3>' +
+    (x && x.aiErr && x.photo && AI.img ? '<div class="btns" style="margin:0 0 10px"><button type="button" class="btn sec sm" id="fRetry">🔄 Распознать фото ещё раз</button></div>' : '') +
     (x && x.pending ? '<div class="alert info">⏳ Фото ещё распознаётся. Если сохраните сейчас — ваши цифры останутся, результат ИИ не придёт.</div>' : '') +
     (v.advice && !(x && x.pending) ? '<div class="alert info" id="aiAdvice"><span class="ai">✨</span><span>' + esc(v.advice) + (v.grams ? ' <span class="mute">Порция ≈ ' + v.grams + ' г.</span>' : '') + (v.conf === 'low' ? ' <span class="warn">Оценка неуверенная — поправьте, если знаете точнее.</span>' : '') + '</span></div>' : '') +
     (v.photo ? '<img src="' + v.photo + '" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;margin-bottom:8px">' : '') +
@@ -1172,6 +1173,7 @@ function addMeal(d, id, pre) {
     '<button class="btn" id="fSave">' + (x ? 'Сохранить' : 'Добавить') + '</button>';
   openSheet(h);
   let kind = kind0, harm = v.harm || '';
+  if ($('#fRetry')) $('#fRetry').onclick = () => { delete x.aiErr; x.name = 'Распознаю фото…'; x.pending = Date.now(); x.photoBig = x.photo; closeSheet(); save(); toast('Отправил фото ещё раз'); mealJob(x.id); };
   $('#fKind').onclick = e => { const b = e.target.closest('button'); if (!b) return; kind = b.dataset.k; $('#fKind').querySelectorAll('button').forEach(z => z.classList.toggle('on', z === b)); };
   const setHarm = hv => { harm = hv; $('#fHarm').querySelectorAll('button').forEach(z => z.classList.toggle('on', z.dataset.h === hv)); };
   $('#fHarm').onclick = e => { const b = e.target.closest('button'); if (b) setHarm(b.dataset.h); };
@@ -1461,7 +1463,7 @@ function openSettings() {
     '<div class="btns"><button class="btn sec" onclick="exportJSON()">⬇️ Экспорт</button><button class="btn sec" onclick="$(\'#imp\').click()">⬆️ Импорт / набор</button></div>' + (FRAMED ? '' : '<div class="btns"><button class="btn sec" id="pasteBtn" onclick="openPasteBackup()">📋 Перенести данные (вставить текст)</button></div>') + '<input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importSetupFile(this.files[0])">' +
     '<label class="f" style="margin-top:10px"><span>Ссылка с личным набором (назначения, правила, режим)</span><input class="inp" id="setupLink" placeholder="Вставьте ссылку целиком"></label><div class="btns"><button class="btn sec sm" id="setupLinkBtn" onclick="setupFromText($(\'#setupLink\').value)">Загрузить набор</button></div>' +
     (S.demo ? '<div class="btns"><button class="btn sec" onclick="closeSheet(true);clearDemo()">Убрать пример данных</button></div>' : '') +
-    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.6 · 22.12.2026</div>';
+    '<div class="btns"><button class="btn danger" onclick="wipe()">Стереть всё</button></div></div><div class="disc">Здоровье семьи · версия 0.6.1 · 22.12.2026</div>';
   openSheet(h);
   const g = gemCfg() || {}; if ($('#gemKey')) { $('#gemKey').value = g.key || ''; $('#gemModel').value = g.model || 'gemini-flash-latest'; }
 }
